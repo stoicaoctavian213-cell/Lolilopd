@@ -1,0 +1,61 @@
+name: Siri APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      # Берёт проект из репозитория, а если его там нет, распаковывает самый новый zip
+      - name: Find project
+        run: |
+          GW=$(find . -maxdepth 3 -name gradlew -not -path './.git/*' | head -n 1)
+          if [ -z "$GW" ]; then
+            ZIP=$(find . -maxdepth 2 -iname '*.zip' -not -path './.git/*' | sort -V | while read -r z; do
+              unzip -l "$z" | grep -q '/gradlew$\| gradlew$' && echo "$z"; done | tail -n 1)
+            [ -n "$ZIP" ] || { echo "::error::Нет ни gradlew, ни zip с проектом"; exit 1; }
+            echo "Распаковываю $ZIP"
+            unzip -q "$ZIP" -d _src
+            GW=$(find _src -maxdepth 3 -name gradlew | head -n 1)
+          fi
+          echo "DIR=$(dirname "$GW")" >> "$GITHUB_ENV"
+
+      - name: Restore signing key
+        env:
+          KEY: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEY" ]; then
+            mkdir -p ~/.android
+            echo "$KEY" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
+          fi
+
+      - name: Build
+        run: |
+          cd "$DIR"
+          sed -i 's/\r$//' gradlew
+          sed -i '/org\.gradle\.java\.home/d;/jvmargs/d' gradle.properties 2>/dev/null || true
+          printf '\norg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g\nkotlin.daemon.jvmargs=-Xmx3g -Xss16m\n' >> gradle.properties
+          set -o pipefail
+          bash gradlew assembleRelease --no-daemon 2>&1 | tee build.log
+
+      - name: Show errors
+        if: failure()
+        run: grep -E '^e: |error:|What went wrong' -A2 "$DIR/build.log" | head -n 100 >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Siri-apk
+          path: ${{ env.DIR }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
