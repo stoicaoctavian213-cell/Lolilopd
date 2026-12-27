@@ -52,7 +52,8 @@ jobs:
 
       - name: Show errors
         if: failure()
-        run: grep -E '^e: |error:|What went wrong' -A2 "$DIR/build.log" | head -n 100 >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          grep -E '^e: |error:|What went wrong' -A2 "$DIR/build.log" | head -n 100 >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
